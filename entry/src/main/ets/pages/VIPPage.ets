@@ -58,17 +58,23 @@ struct Index {
   //
   // }
 
+  private onFoldStatusChange: (foldStatus: display.FoldStatus) => void = (foldStatus: display.FoldStatus): void => {
+    this.foldStatus = foldStatus;
+  }
+
   async aboutToAppear(): Promise<void> {
     const params = router.getParams() as PageIDInfo
     console.log(params.pageID.toString())
     // 打印参数 params 打印出来是一个对象
     this.Select = params.pageID
+    display.on('foldStatusChange', this.onFoldStatusChange);
     let context = getContext(this);
     let windowClass = await window.getLastWindow(context);
     await windowClass.setWindowKeepScreenOn(true);
-    display.on('foldStatusChange', (foldStatus: display.FoldStatus) => {
-      this.foldStatus = foldStatus;
-    })
+  }
+
+  aboutToDisappear(): void {
+    display.off('foldStatusChange', this.onFoldStatusChange);
   }
 
   onPageHide(): void {
