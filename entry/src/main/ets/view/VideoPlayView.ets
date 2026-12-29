@@ -31,6 +31,9 @@ export struct VideoPlayView {
   private surfaceID: string = '';
   private xComponentController = new XComponentController();
   private avPlayer: media.AVPlayer | undefined = undefined;
+  private playerGeneration: number = 0;
+  private retryTimer: number = -1;
+  private playTimer: number = -1;
   private isSliderMoving: boolean = false;
   private videoHeight: number = Const.SURFACE_HEIGHT;
   private videoWidth: number = Const.SURFACE_WIDTH;
@@ -44,7 +47,11 @@ export struct VideoPlayView {
   aboutToDisappear(): void {
     hilog.info(0x0000, TAG,
       `aboutToDisappear curIndex: ${this.curIndex}, index: ${this.index}, isPageShow: ${this.isPageShow}.`);
+    clearInterval(this.retryTimer);
+    clearInterval(this.playTimer);
+    this.playerGeneration++;
     releaseVideo(this.avPlayer, this.curIndex, this.index);
+    this.avPlayer = undefined;
   }
 
   onPageShowWatch() {
@@ -56,6 +63,8 @@ export struct VideoPlayView {
   }
 
   onIndexChange() {
+    clearInterval(this.retryTimer);
+    clearInterval(this.playTimer);
     hilog.info(0x0000, TAG,
       `enter onIndexChange. curIndex: ${this.curIndex}, index: ${this.index}, isPageShow: ${this.isPageShow}.`);
     if (this.curIndex !== this.index) {
@@ -71,29 +80,23 @@ export struct VideoPlayView {
         this.trackThicknessSize = Const.TRACK_SIZE_MIN;
       } else {
         let countNum = 0;
-        let intervalFlag = setInterval(() => {
-          countNum++;
-          if (this.curIndex !== this.index) {
-            hilog.info(0x0000, TAG, `enter indexChange play error, clearIntreval. flag: ${this.flag},
-            curIndex: ${this.curIndex}, index: ${this.index}.`);
-            clearInterval(intervalFlag);
+        this.retryTimer = setInterval(() => {
+          if (!this.isPageShow) {
+            return;
           }
-          if (this.flag === true && this.isPageShow) {
+          countNum++;
+          if (this.flag === true) {
             countNum = 0;
             playVideo(this.avPlayer, this.curIndex, this.index);
             this.isPlaying = true;
             this.trackThicknessSize = Const.TRACK_SIZE_MIN;
-            clearInterval(intervalFlag);
-          } else {
-            hilog.info(0x0000, TAG, `enter indexChange play error, clearIntreval. countNum: ${countNum},
-             flag: ${this.flag}, curIndex: ${this.curIndex}, index: ${this.index}.`);
-            if (countNum > 15) {
-              hilog.info(0x0000, TAG,
-                `enter indexChange play error, reinit initAVPlayer. countNum: ${countNum}, flag: ${this.flag},
-                curIndex: ${this.curIndex}, index: ${this.index}.`);
-              countNum = 0;
-              this.initAVPlayer();
-            }
+            clearInterval(this.retryTimer);
+          } else if (countNum > 15) {
+            hilog.info(0x0000, TAG,
+              `enter indexChange play error, reinit initAVPlayer. countNum: ${countNum}, flag: ${this.flag},
+              curIndex: ${this.curIndex}, index: ${this.index}.`);
+            countNum = 0;
+            this.initAVPlayer(true);
           }
         }, 100);
       }
@@ -249,13 +252,14 @@ export struct VideoPlayView {
       this.isTimeDisplay = 0;
       this.trackThicknessSize = Const.TRACK_SIZE_MIN;
     } else {
-      let intervalFlag = setInterval(async () => {
+      clearInterval(this.playTimer);
+      this.playTimer = setInterval(() => {
         if (this.flag === true) {
           playVideo(this.avPlayer, this.curIndex, this.index);
           this.isPlaying = true;
           this.isTimeDisplay = 0;
           this.trackThicknessSize = Const.TRACK_SIZE_MIN;
-          clearInterval(intervalFlag);
+          clearInterval(this.playTimer);
         }
       }, 100);
     }
@@ -286,12 +290,22 @@ export struct VideoPlayView {
   }
 
   //初始化视频播放器
-  async initAVPlayer() {
+  async initAVPlayer(isRetry: boolean = false): Promise<void> {
     hilog.info(0x0000, TAG, `createAVPlayer begin. curIndex: ${this.curIndex}, index: ${this.index}.`);
+    const generation: number = this.playerGeneration;
     media.createAVPlayer().then((video: media.AVPlayer) => {
       if (video === undefined) {
         hilog.error(0x0000, TAG, `createAVPlayer fail.`);
         return;
+      }
+      if (generation !== this.playerGeneration || (isRetry && this.flag)) {
+        video.release();
+        return;
+      }
+      this.playerGeneration++;
+      if (this.avPlayer !== undefined) {
+        releaseVideo(this.avPlayer, this.curIndex, this.index);
+        this.flag = false;
       }
       this.avPlayer = video;
       this.setAVPlayerCallback(this.avPlayer);

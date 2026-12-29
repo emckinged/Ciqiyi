@@ -23,6 +23,7 @@ export default struct Play {
   @State downloadSize: number = 0;
   @State process: number = 0;
   @State isDownload: boolean = false;
+  private disposed: boolean = false;
   private httpRequest: http.HttpRequest = http.createHttp();
   private context: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
 
@@ -40,6 +41,7 @@ export default struct Play {
     }, 2500); // 改为 3 秒
   }
   aboutToDisappear(): void {
+    this.disposed = true;
     this.httpRequest.destroy();
   }
 
@@ -172,17 +174,30 @@ export default struct Play {
     .height('100%')
   }
 
-  async httpDownloadFile() {
-    // 1. 创建相册视频文件
-    const helper = photoAccessHelper.getPhotoAccessHelper(this.context);
-    const uri = await helper.createAsset(
-      photoAccessHelper.PhotoType.VIDEO,
-      'mp4',
-      { title: 'HTTPVideo' }
-    );
-    const file = fs.openSync(uri, fs.OpenMode.READ_WRITE | fs.OpenMode.CREATE);
-
+  async httpDownloadFile(): Promise<void> {
+    let file: fs.File;
     try {
+      // 1. 创建相册视频文件
+      const helper = photoAccessHelper.getPhotoAccessHelper(this.context);
+      const uri: string = await helper.createAsset(
+        photoAccessHelper.PhotoType.VIDEO,
+        'mp4',
+        { title: 'HTTPVideo' }
+      );
+      file = await fs.open(uri, fs.OpenMode.READ_WRITE | fs.OpenMode.CREATE);
+    } catch (err) {
+      if (!this.disposed) {
+        this.isDownload = false;
+        promptAction.showToast({ message: $r('app.string.download_error') });
+      }
+      return;
+    }
+
+    let started: boolean = false;
+    try {
+      if (this.disposed) {
+        return;
+      }
       // 2. 监听HTTP响应头（获取文件总大小）
       this.httpRequest.on('headersReceive', (header: Object) => {
         this.downloadSize = 0;
@@ -197,17 +212,24 @@ export default struct Play {
       });
 
       // 4. 下载完成处理
-      this.httpRequest.on('dataEnd', () => {
-        promptAction.showToast({ message: $r('app.string.download_success') }); // 提示成功
-        fs.closeSync(file); // 关闭文件
-        this.isDownload = false; // 重置状态
+      this.httpRequest.on('dataEnd', async () => {
+        try {
+          promptAction.showToast({ message: $r('app.string.download_success') }); // 提示成功
+          this.isDownload = false; // 重置状态
+        } finally {
+          await fs.close(file);
+        }
       });
 
       // 5. 发起HTTP请求（支持重试）
       this.getHttpRequest(Common.VIDEO_SRC, 3);
+      started = true;
     } catch (err) {
-      fs.closeSync(file); // 异常时关闭文件
       this.isDownload = false;
+    } finally {
+      if (!started) {
+        await fs.close(file);
+      }
     }
   }
 
